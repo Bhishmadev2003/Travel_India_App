@@ -8,61 +8,96 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1>TravelAI India</h1><p>Plan the route, pick your style, know the cost.</p></header>
+<header>
+  <h1>TravelAI <span>India</span></h1>
+  <p>Your route, your stay, your food, your budget.</p>
+</header>
 <main>
-<section>
-  <h2>1. Travel category</h2>
-  <div class="seg" id="category"></div>
-</section>
-<section>
-  <h2>2. Trip details</h2>
-  <label>From<input id="from" value="Kolkata"></label>
-  <label>To<input id="to" value="Puri"></label>
-  <div class="grid">
-    <label>People<input id="people" type="number" min="1" value="2"></label>
-    <label>Days<input id="days" type="number" min="1" value="3"></label>
+  <section class="card search">
+    <div class="fields">
+      <label>From<input id="from" value="Kolkata"></label>
+      <label>To<input id="to" value="Puri"></label>
+      <label>People<input id="people" type="number" min="1" value="2"></label>
+      <label>Days<input id="days" type="number" min="1" value="3"></label>
+    </div>
+    <div class="seg" id="category"></div>
+    <button id="suggest" class="primary">Plan my route</button>
+  </section>
+
+  <nav id="tabs">
+    <button data-tab="route" class="on">Route</button>
+    <button data-tab="stay">Stay</button>
+    <button data-tab="food">Food</button>
+    <button data-tab="budget">Budget</button>
+    <button data-tab="ai">AI Plan</button>
+  </nav>
+
+  <div class="panel on" id="tab-route">
+    <section class="card">
+      <div id="map"></div>
+      <label class="check"><input type="checkbox" id="manual"> Manual mode: tap the map to add stops</label>
+      <p id="routeInfo" class="note">Press "Plan my route" to start.</p>
+      <ol id="stops"></ol>
+      <div class="two"><button id="undo">Undo last stop</button><button id="clear">Clear route</button></div>
+    </section>
+    <section class="card">
+      <h2>My priorities</h2>
+      <label>Low cost<input type="range" id="pCost" min="0" max="10" value="7"></label>
+      <label>Speed<input type="range" id="pTime" min="0" max="10" value="5"></label>
+      <label>Comfort<input type="range" id="pComfort" min="0" max="10" value="5"></label>
+      <label class="check"><input type="checkbox" id="roundTrip" checked> Round trip (return by the same modes)</label>
+    </section>
+    <div id="legs"></div>
   </div>
-  <button id="suggest">Suggest route</button>
-</section>
-<section>
-  <h2>3. Route map</h2>
-  <label class="check"><input type="checkbox" id="manual"> Manual mode: tap the map to add stops</label>
-  <div id="map"></div>
-  <p id="routeInfo" class="note">No route yet.</p>
-  <ol id="stops"></ol>
-  <div class="grid"><button id="undo" class="alt">Undo last stop</button><button id="clear" class="alt">Clear route</button></div>
-</section>
-<section>
-  <h2>4. Your priorities</h2>
-  <label>Low cost<input type="range" id="pCost" min="0" max="10" value="7"></label>
-  <label>Speed<input type="range" id="pTime" min="0" max="10" value="5"></label>
-  <label>Comfort<input type="range" id="pComfort" min="0" max="10" value="5"></label>
-</section>
-<section>
-  <h2>5. Transport, stay and food</h2>
-  <p class="note">Prices are editable estimates, not live fares.</p>
-  <h3>Transport (best match first)</h3><div id="transport"></div>
-  <h3>Stay</h3><div id="stay"></div>
-  <h3>Food</h3><div id="food"></div>
-  <button id="findHotels" class="alt">Find stay and food near destination</button>
-  <div id="hotels"></div>
-</section>
-<section>
-  <h2>6. Cost calculator</h2>
-  <div class="grid">
-    <label>Local travel per day (Rs)<input id="local" type="number" min="0"></label>
-    <label>Activities per person per day (Rs)<input id="activity" type="number" min="0"></label>
-    <label>Extra buffer (%)<input id="buffer" type="number" min="0" value="10"></label>
-    <label class="check"><input type="checkbox" id="roundTrip" checked> Round trip</label>
+
+  <div class="panel" id="tab-stay">
+    <section class="card">
+      <h2>Stay type</h2>
+      <div class="filter" data-for="stay"></div>
+      <div id="stayTypes" class="tiles"></div>
+    </section>
+    <section class="card">
+      <h2>Places to stay near destination</h2>
+      <button class="load">Load nearby places</button>
+      <div id="stayPlaces"></div>
+    </section>
   </div>
-  <table id="cost"></table>
-</section>
-<section>
-  <h2>7. AI trip plan</h2>
-  <button id="ai">Generate plan by my priorities</button>
-  <div id="plan"></div>
-</section>
+
+  <div class="panel" id="tab-food">
+    <section class="card">
+      <h2>Food style</h2>
+      <div class="filter" data-for="food"></div>
+      <div id="foodTypes" class="tiles"></div>
+    </section>
+    <section class="card">
+      <h2>Where to eat</h2>
+      <button class="load">Load nearby places</button>
+      <div id="foodPlaces"></div>
+    </section>
+  </div>
+
+  <div class="panel" id="tab-budget">
+    <section class="card">
+      <h2>Extra costs</h2>
+      <div class="fields">
+        <label>Local travel per day (Rs)<input id="local" type="number" min="0"></label>
+        <label>Activities per person per day (Rs)<input id="activity" type="number" min="0"></label>
+        <label>Buffer (%)<input id="buffer" type="number" min="0" value="10"></label>
+      </div>
+    </section>
+    <section class="card"><h2>Trip summary</h2><div id="summary"></div><table id="cost"></table></section>
+  </div>
+
+  <div class="panel" id="tab-ai">
+    <section class="card">
+      <h2>AI trip plan <span class="badge">OpenAI</span></h2>
+      <label>Anything else you want?<textarea id="wishes" rows="3" placeholder="Example: pure veg food, temple visit, travel at night"></textarea></label>
+      <button id="ai" class="primary">Generate full plan</button>
+      <div id="plan"></div>
+    </section>
+  </div>
 </main>
+<div id="total"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="app.js"></script>
 </body>
