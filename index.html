@@ -48,6 +48,12 @@
       <label class="check"><input type="checkbox" id="roundTrip" checked> Round trip (return by the same modes)</label>
     </section>
     <div id="legs"></div>
+    <section class="card">
+      <h2>Full journey details <span class="badge">OpenAI</span></h2>
+      <p class="note">Every transport change, plus where to stay and eat each day.</p>
+      <button id="journeyBtn" class="primary">Show full journey</button>
+      <div id="journey"></div>
+    </section>
   </div>
 
   <div class="panel" id="tab-stay">
@@ -86,6 +92,7 @@
       </div>
     </section>
     <section class="card"><h2>Trip summary</h2><div id="summary"></div><table id="cost"></table></section>
+    <section class="card"><h2>Detailed cost</h2><div id="breakdown"></div></section>
   </div>
 
   <div class="panel" id="tab-ai">
@@ -100,5 +107,6 @@
 <div id="total"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="app.js"></script>
+<script src="journey.js"></script>
 </body>
 </html>

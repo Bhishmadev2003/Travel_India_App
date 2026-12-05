@@ -47,3 +47,10 @@ td{padding:9px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:ri
 li{margin-bottom:6px}li button{padding:3px 9px;margin-left:5px;font-size:11px}
 #total{position:fixed;left:0;right:0;bottom:0;z-index:1100;padding:14px;text-align:center;background:#101a2eee;border-top:1px solid var(--line);font-weight:700}
 @media(max-width:480px){.tiles{grid-template-columns:1fr}}
+.step{background:#0e1626;border-left:3px solid var(--b);border-radius:10px;padding:12px;margin:10px 0;font-size:14px}
+.step .badge{margin-left:8px}.step p{margin:6px 0}
+.warn{color:#ffc857;font-size:13px}
+.scroll{overflow-x:auto}
+.detail{font-size:12px}
+.detail th{text-align:left;color:var(--muted);padding:6px 8px 6px 0}
+.detail td{padding-right:8px}
