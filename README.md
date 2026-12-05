@@ -8,8 +8,8 @@ Mobile friendly travel planner for trips in India.
 - Stay, food and transport options with editable prices
 - Transport ranked by your priorities (cost, speed, comfort)
 - Trip cost calculator (total and per person)
-- Nearby hotel search (OpenStreetMap data)
-- AI itinerary using Sarvam
+- Nearby stay and food search (OpenStreetMap data)
+- AI itinerary using OpenAI
 
 ## Push to GitHub
     git init
@@ -19,9 +19,12 @@ Mobile friendly travel planner for trips in India.
     git remote add origin https://github.com/<username>/travelai-india.git
     git push -u origin main
 
-## Run
-- Static only (including GitHub Pages): `python -m http.server`, then open http://localhost:8000. The AI button shows a basic plan.
-- With AI: deploy on Vercel and set the `SARVAM_API_KEY` environment variable. Never commit the key.
+## Deploy on Vercel
+1. Push this folder to a GitHub repository.
+2. In Vercel choose Add New > Project and import the repository.
+3. Framework Preset: Other. Leave Build Command and Output Directory empty.
+4. Add the environment variable `OPENAI_API_KEY`.
+5. Click Deploy. If you change the key later, redeploy.
 
 ## Notes
 - Prices are rough estimates, not live fares or hotel rates.
