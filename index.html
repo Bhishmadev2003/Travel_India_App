@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TravelAI India</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>TravelAI India</h1><p>Plan the route, pick your style, know the cost.</p></header>
+<main>
+<section>
+  <h2>1. Travel category</h2>
+  <div class="seg" id="category"></div>
+</section>
+<section>
+  <h2>2. Trip details</h2>
+  <label>From<input id="from" value="Kolkata"></label>
+  <label>To<input id="to" value="Puri"></label>
+  <div class="grid">
+    <label>People<input id="people" type="number" min="1" value="2"></label>
+    <label>Days<input id="days" type="number" min="1" value="3"></label>
+  </div>
+  <button id="suggest">Suggest route</button>
+</section>
+<section>
+  <h2>3. Route map</h2>
+  <label class="check"><input type="checkbox" id="manual"> Manual mode: tap the map to add stops</label>
+  <div id="map"></div>
+  <p id="routeInfo" class="note">No route yet.</p>
+  <ol id="stops"></ol>
+  <div class="grid"><button id="undo" class="alt">Undo last stop</button><button id="clear" class="alt">Clear route</button></div>
+</section>
+<section>
+  <h2>4. Your priorities</h2>
+  <label>Low cost<input type="range" id="pCost" min="0" max="10" value="7"></label>
+  <label>Speed<input type="range" id="pTime" min="0" max="10" value="5"></label>
+  <label>Comfort<input type="range" id="pComfort" min="0" max="10" value="5"></label>
+</section>
+<section>
+  <h2>5. Transport, stay and food</h2>
+  <p class="note">Prices are editable estimates, not live fares.</p>
+  <h3>Transport (best match first)</h3><div id="transport"></div>
+  <h3>Stay</h3><div id="stay"></div>
+  <h3>Food</h3><div id="food"></div>
+  <button id="findHotels" class="alt">Find hotels near destination</button>
+  <ul id="hotels"></ul>
+</section>
+<section>
+  <h2>6. Cost calculator</h2>
+  <div class="grid">
+    <label>Local travel per day (Rs)<input id="local" type="number" min="0"></label>
+    <label>Activities per person per day (Rs)<input id="activity" type="number" min="0"></label>
+    <label>Extra buffer (%)<input id="buffer" type="number" min="0" value="10"></label>
+    <label class="check"><input type="checkbox" id="roundTrip" checked> Round trip</label>
+  </div>
+  <table id="cost"></table>
+</section>
+<section>
+  <h2>7. AI trip plan</h2>
+  <button id="ai">Generate plan by my priorities</button>
+  <div id="plan"></div>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
