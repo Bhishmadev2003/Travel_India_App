@@ -11,21 +11,28 @@ const CATEGORIES = {
     stay: [["5-star hotel room", 9000, 2], ["Resort room", 12000, 2], ["Heritage property room", 15000, 2]],
     food: [["Fine dining", 3000], ["Hotel dining", 4500]] }
 };
+// Train classes are listed in every category.
+const TRAINS = [
+  { name: "Train (2S Second Sitting)", rate: 0.4, speed: 55, comfort: 3, perVehicle: 0 },
+  { name: "Train (SL Sleeper)", rate: 0.6, speed: 55, comfort: 4, perVehicle: 0 },
+  { name: "Train (CC AC Chair Car)", rate: 1.5, speed: 65, comfort: 6, perVehicle: 0 },
+  { name: "Train (3E AC 3 Economy)", rate: 1.4, speed: 60, comfort: 5.5, perVehicle: 0 },
+  { name: "Train (3A AC 3 Tier)", rate: 1.6, speed: 60, comfort: 6, perVehicle: 0 },
+  { name: "Train (2A AC 2 Tier)", rate: 2.3, speed: 60, comfort: 7, perVehicle: 0 },
+  { name: "Train (1A AC First Class)", rate: 4, speed: 60, comfort: 8, perVehicle: 0 },
+  { name: "Train (EC Executive Chair Car)", rate: 3, speed: 65, comfort: 8, perVehicle: 0 }
+];
 // rate: Rs per km; perVehicle: seats per vehicle (0 = priced per person)
 const TRANSPORT = {
   budget: [
     { name: "Bus (non-AC / AC seater)", rate: 1.5, speed: 40, comfort: 3, perVehicle: 0 },
-    { name: "Train (Sleeper)", rate: 0.6, speed: 55, comfort: 4, perVehicle: 0 },
-    { name: "Train (3AC)", rate: 1.6, speed: 60, comfort: 6, perVehicle: 0 },
     { name: "Own bike (fuel)", rate: 2.5, speed: 40, comfort: 2, perVehicle: 2 }],
   medium: [
     { name: "AC sleeper bus", rate: 2.5, speed: 45, comfort: 5, perVehicle: 0 },
-    { name: "Train (2AC)", rate: 2.3, speed: 60, comfort: 7, perVehicle: 0 },
     { name: "Own car (fuel and toll)", rate: 9, speed: 50, comfort: 7, perVehicle: 4 },
     { name: "Cab (sedan)", rate: 15, speed: 50, comfort: 7, perVehicle: 4 },
     { name: "Flight (economy)", rate: 6, speed: 350, comfort: 7, perVehicle: 0, min: 3500 }],
   luxury: [
-    { name: "Train (1AC)", rate: 4, speed: 60, comfort: 8, perVehicle: 0 },
     { name: "Premium SUV with driver", rate: 24, speed: 50, comfort: 9, perVehicle: 6 },
     { name: "Flight (flexible economy)", rate: 9, speed: 350, comfort: 8, perVehicle: 0, min: 6000 },
     { name: "Flight (business)", rate: 20, speed: 350, comfort: 10, perVehicle: 0, min: 12000 }]
@@ -108,7 +115,7 @@ function renderStops() {
 const price = (key, fallback) => key in state.edited ? state.edited[key] : fallback;
 function transportList() {
   const people = Math.max(1, num("people"));
-  const items = TRANSPORT[state.category].map(t => {
+  const items = TRANSPORT[state.category].concat(TRAINS).map(t => {
     const rate = price("t:" + t.name, t.rate);
     const units = t.perVehicle ? Math.ceil(people / t.perVehicle) : people;
     const oneWay = state.km ? Math.max(rate * state.km, t.min || 0) * units : 0;
@@ -119,7 +126,10 @@ function transportList() {
   const fast = Math.min(...items.map(t => t.hours)) || 1;
   items.forEach(t => t.score = num("pCost") * (t.oneWay ? low / t.oneWay : 1) +
     num("pTime") * (t.hours ? fast / t.hours : 1) + num("pComfort") * t.comfort / 10);
-  return items.sort((a, b) => b.score - a.score);
+  // Options that suit the category's comfort level come first; all others stay selectable below.
+  const minComfort = { budget: 0, medium: 5, luxury: 8 }[state.category];
+  const fits = t => t.comfort >= minComfort ? 1 : 0;
+  return items.sort((a, b) => fits(b) - fits(a) || b.score - a.score);
 }
 function optionRow(box, group, checked, title, detail, key, value, onPick) {
   const row = document.createElement("div");
@@ -219,14 +229,43 @@ $("undo").onclick = () => { state.stops.pop(); drawRoute(); };
 $("clear").onclick = () => { state.stops = []; drawRoute(); };
 ["people", "days", "local", "activity", "buffer", "roundTrip"].forEach(id => $(id).onchange = renderOptions);
 ["pCost", "pTime", "pComfort"].forEach(id => $(id).oninput = () => { state.transport = null; renderOptions(); });
+const PLACE_TYPES = {
+  Stay: { hotel: "Hotels", resort: "Resorts", guest_house: "Guest houses", hostel: "Hostels", motel: "Motels",
+    apartment: "Apartments", chalet: "Cottages", camp_site: "Camp sites" },
+  Food: { restaurant: "Restaurants", cafe: "Cafes", fast_food: "Fast food", food_court: "Food courts", ice_cream: "Ice cream" }
+};
+function link(url, text) {
+  return '<a target="_blank" rel="noopener" href="' + url + '">' + escapeHtml(text) + "</a>";
+}
+function mapsLinks(place) {
+  const words = { "Hotels": "hotels", "Resorts": "resorts", "Guest houses": "guest houses", "Hostels": "hostels",
+    "Homestays": "homestays", "Restaurants": "restaurants", "Cafes": "cafes", "Street food": "street food" };
+  return "<p>Search on Google Maps: " + Object.entries(words).map(([text, w]) =>
+    link("https://www.google.com/maps/search/" + encodeURIComponent(w + " near " + place), text)).join(" | ") + "</p>";
+}
+function renderPlaces(elements) {
+  return Object.entries(PLACE_TYPES).map(([section, types]) => {
+    const groups = Object.entries(types).map(([type, title]) => {
+      const found = elements.filter(h => (h.tags.leisure === "resort" ? "resort" : h.tags.tourism || h.tags.amenity) === type);
+      if (!found.length) return "";
+      return "<h4>" + title + " (" + found.length + ")</h4><ul>" + found.map(h => "<li>" +
+        link("https://www.google.com/maps/search/" + encodeURIComponent(h.tags.name + " " + $("to").value), h.tags.name) +
+        (h.tags.cuisine ? " - " + escapeHtml(h.tags.cuisine.replace(/[_;]/g, " ")) : "") + "</li>").join("") + "</ul>";
+    }).join("");
+    return "<h3>" + section + " nearby</h3>" + (groups || "<p>Nothing found in map data.</p>");
+  }).join("");
+}
 $("findHotels").onclick = e => busy(e.target, async () => {
-  const end = state.stops[state.stops.length - 1] || await geocode($("to").value.trim());
-  const query = '[out:json][timeout:25];nwr["tourism"~"hotel|guest_house|hostel"]["name"](around:6000,' + end.lat + "," + end.lng + ");out center 15;";
-  const data = await getJson("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: query }) });
-  $("hotels").innerHTML = data.elements.map(h => '<li><a target="_blank" rel="noopener" href="https://www.google.com/search?q=' +
-    encodeURIComponent(h.tags.name + " " + $("to").value + " price") + '">' + escapeHtml(h.tags.name) + "</a> (" +
-    escapeHtml(h.tags.tourism.replace("_", " ")) + (h.tags.stars ? ", " + escapeHtml(h.tags.stars) + " star" : "") + ")</li>").join("") ||
-    "<li>No hotels found nearby.</li>";
+  const to = $("to").value.trim();
+  const end = state.stops[state.stops.length - 1] || await geocode(to);
+  const place = end.name.startsWith("Stop ") ? end.lat + "," + end.lng : end.name;
+  $("hotels").innerHTML = "<p>Searching...</p>";
+  try {
+    const data = await getJson("api/places?lat=" + end.lat + "&lng=" + end.lng);
+    $("hotels").innerHTML = mapsLinks(place) + renderPlaces(data.elements);
+  } catch (err) {
+    $("hotels").innerHTML = "<p>Could not load the list (" + escapeHtml(err.message) + "). Try again, or use the links below.</p>" + mapsLinks(place);
+  }
 });
 $("ai").onclick = e => busy(e.target, async () => {
   const r = calculate();
