@@ -60,7 +60,7 @@ function costTable(head, rows) {
 }
 function costDetails() {
   const r = calculate();
-  const round = $("roundTrip").checked, times = round ? 2 : 1;
+  const round = $("roundTrip").checked;
   const nights = r.days - 1, rooms = Math.ceil(r.people / r.stay.sleeps), buffer = 1 + num("buffer") / 100;
 
   const travel = r.legs.map(x => {
@@ -68,9 +68,11 @@ function costDetails() {
     const each = Math.max(m.rate * m.km, m.min);
     return [x.leg.from.name + " to " + x.leg.to.name, m.group + " " + m.name,
       (m.rate * m.km < m.min ? "Minimum " + rs(m.min) : Math.round(m.km) + " km x Rs " + m.rate) +
-      " x " + units + (m.seats ? " vehicle(s)" : " person(s)"), rs(each * units), round ? rs(each * units) : "-", rs(m.cost * times)];
+      " x " + units + (m.seats ? " vehicle(s)" : " person(s)"), rs(each * units), x.times > 1 ? rs(each * units) : "-", rs(m.cost * x.times)];
   });
-  const travelTotal = r.legs.reduce((a, x) => a + x.mode.cost * times, 0);
+  // Main legs: going on day 1, return on the last day. Sightseeing legs: day 2 (or day 1 for a one day trip).
+  const mainOneWay = r.legs.filter(x => !x.leg.local).reduce((a, x) => a + x.mode.cost, 0);
+  const localTravel = r.legs.filter(x => x.leg.local).reduce((a, x) => a + x.mode.cost, 0);
 
   const stayTotal = priceOf(r.stay) * rooms * nights;
   const foodTotal = priceOf(r.food) * r.people * r.days;
@@ -86,8 +88,9 @@ function costDetails() {
   const daily = [];
   for (let d = 1; d <= r.days; d++) {
     let move = 0;
-    if (d === 1) move += travelTotal / times;
-    if (round && d === r.days) move += travelTotal / times;
+    if (d === 1) move += mainOneWay;
+    if (round && d === r.days) move += mainOneWay;
+    if (d === Math.min(2, r.days)) move += localTravel;
     const stay = d <= nights ? priceOf(r.stay) * rooms : 0;
     const food = priceOf(r.food) * r.people;
     const extra = num("local") + num("activity") * r.people;
@@ -105,4 +108,3 @@ renderBudget = function () {
   baseRenderBudget();
   $("breakdown").innerHTML = costDetails();
 };
-renderBudget();

@@ -3,7 +3,9 @@
   "functions": {
     "api/plan.js": { "maxDuration": 60 },
     "api/journey.js": { "maxDuration": 60 },
-    "api/places.js": { "maxDuration": 60 }
+    "api/places.js": { "maxDuration": 60 },
+    "api/trains.js": { "maxDuration": 60 },
+    "api/suggest.js": { "maxDuration": 60 }
   },
   "headers": [
     {

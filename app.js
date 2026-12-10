@@ -19,6 +19,7 @@ const MODES = [
   ["bus", "Bus", "Non-AC bus", 1.2, 38, 2.5, 0, 30, "budget"],
   ["acbus", "Bus", "AC seater bus", 2, 42, 4.5, 0, 150, "budget medium"],
   ["slbus", "Bus", "AC sleeper bus", 2.5, 45, 5.5, 0, 400, "medium"],
+  ["auto", "Road", "Auto rickshaw", 18, 25, 3, 3, 50, "budget medium"],
   ["bike", "Road", "Own bike (fuel)", 2.5, 40, 2, 2, 0, "budget"],
   ["car", "Road", "Own car (fuel and toll)", 9, 50, 7, 4, 0, "medium"],
   ["cab", "Road", "Cab (sedan)", 15, 50, 7.5, 4, 300, "medium"],
@@ -51,14 +52,17 @@ const SUGGEST = {
   stay: { budget: ["hostel", "guest_house", "hotel"], medium: ["hotel", "guest_house", "apartment"], luxury: ["resort", "hotel"] },
   food: { budget: ["fast_food", "food_court", "restaurant"], medium: ["restaurant", "cafe"], luxury: ["restaurant", "cafe"] }
 };
+// Legs shorter than this (road km) are local sightseeing hops: only road modes are suggested.
+const LOCAL_KM = 40;
 
 const $ = id => document.getElementById(id);
 const rs = n => "Rs " + Math.round(n).toLocaleString("en-IN");
 const num = id => Math.max(0, Number($(id).value) || 0);
 const people = () => Math.max(1, Math.floor(num("people")));
 const days = () => Math.max(1, Math.floor(num("days")));
-const state = { category: "budget", stops: [], legs: [], modes: {}, stay: null, food: null, prices: {},
-  filter: { stay: "suggested", food: "suggested" }, places: [], picked: { stay: null, food: [] }, routeId: 0, placesId: 0, placesFor: "" };
+const state = { category: "budget", base: [], stops: [], legs: [], modes: {}, stay: null, food: null, prices: {},
+  filter: { stay: "suggested", food: "suggested" }, places: [], picked: { stay: null, food: [] }, routeId: 0, placesId: 0, placesFor: "",
+  visits: [], sights: [], sightsFor: "", trains: {} };
 
 const map = L.map("map").setView([22.5, 80], 4);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
@@ -68,7 +72,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 }
 function link(url, text) {
-  return '<a target="_blank" rel="noopener" href="' + url + '">' + escapeHtml(text) + "</a>";
+  return '<a target="_blank" rel="noopener" href="' + escapeHtml(url) + '">' + escapeHtml(text) + "</a>";
 }
 async function getJson(url, options) {
   const res = await fetch(url, options);
@@ -81,21 +85,32 @@ async function busy(button, task) {
   try { await task(); } catch (e) { alert(e.message); }
   button.disabled = false;
 }
+const wait = ms => new Promise(done => setTimeout(done, ms));
+let lastGeocode = 0;
 async function geocode(place) {
+  // Nominatim allows 1 request per second.
+  const gap = Date.now() - lastGeocode;
+  if (gap < 1100) await wait(1100 - gap);
+  lastGeocode = Date.now();
   const list = await getJson("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=" + encodeURIComponent(place));
   if (!list.length) throw new Error("Place not found: " + place);
   return { name: place, lat: +list[0].lat, lng: +list[0].lon };
 }
+// The trip destination ("To"). Hotels, food and sights are searched around it.
+function destination() {
+  return state.stops.find(s => s.dest) || state.stops[state.stops.length - 1];
+}
+const pointKey = p => p.lat.toFixed(3) + "," + p.lng.toFixed(3);
 
 // ---------- Route ----------
 async function drawRoute() {
   const id = ++state.routeId;
   const stops = state.stops.slice();
   layer.clearLayers();
-  stops.forEach((p, i) => L.circleMarker(p, { radius: 8, color: "#0b7a5c", fillOpacity: .9 })
+  stops.forEach((p, i) => L.circleMarker(p, { radius: 8, color: p.visit ? "#f59e0b" : "#1677e5", fillOpacity: .9 })
     .bindTooltip((i + 1) + ". " + escapeHtml(p.name)).addTo(layer));
-  const end = stops[stops.length - 1];
-  const endKey = end ? end.lat.toFixed(3) + "," + end.lng.toFixed(3) : "";
+  const end = destination();
+  const endKey = end ? pointKey(end) : "";
   if (endKey !== state.placesFor) resetPlaces();
   state.legs = [];
   renderStops();
@@ -113,19 +128,20 @@ async function drawRoute() {
   state.legs = stops.slice(1).map((to, i) => {
     const from = stops[i];
     const air = map.distance(from, to) / 1000;
-    return { from, to, air, road: road ? road.legs[i].distance / 1000 : air * 1.25 };
+    const km = road && road.legs[i] ? road.legs[i].distance / 1000 : air * 1.25;
+    return { from, to, air, road: km, local: !!(from.visit || to.visit) || km < LOCAL_KM };
   });
-  const path = L.polyline(line, { color: "#ff5a36", weight: 5 }).addTo(layer);
+  const path = L.polyline(line, { color: "#1677e5", weight: 5 }).addTo(layer);
   map.fitBounds(path.getBounds(), { padding: [25, 25] });
   const total = state.legs.reduce((a, l) => a + l.road, 0);
-  $("routeInfo").textContent = (road ? "Road distance: " : "Routing unavailable. Approximate distance: ") + Math.round(total) + " km (one way)";
+  $("routeInfo").textContent = (road ? "Road distance: " : "Routing unavailable. Approximate distance: ") + Math.round(total) + " km (one way, including sightseeing)";
   renderAll();
 }
 function renderStops() {
   $("stops").innerHTML = "";
   state.stops.forEach((p, i) => {
     const li = document.createElement("li");
-    li.textContent = p.name + " ";
+    li.innerHTML = '<span class="dot ' + (p.visit ? "v" : "") + '"></span><span class="sname">' + escapeHtml(p.name) + "</span>";
     [["Up", -1], ["Down", 1], ["Remove", 0]].forEach(([text, move]) => {
       const j = i + move;
       if (move && (j < 0 || j >= state.stops.length)) return;
@@ -133,7 +149,10 @@ function renderStops() {
       b.textContent = text;
       b.onclick = () => {
         if (move) [state.stops[i], state.stops[j]] = [state.stops[j], state.stops[i]];
-        else state.stops.splice(i, 1);
+        else {
+          const gone = state.stops.splice(i, 1)[0];
+          if (gone.visit) state.visits = state.visits.filter(v => v.id !== gone.id);
+        }
         state.modes = {};
         drawRoute();
       };
@@ -141,6 +160,8 @@ function renderStops() {
     });
     $("stops").appendChild(li);
   });
+  const n = state.visits.length;
+  $("visitNote").innerHTML = n ? n + " place(s) to visit are on this route. Edit them in <b>Places to Visit</b>." : "";
 }
 function legOptions(leg) {
   const list = MODES.map(m => {
@@ -148,8 +169,10 @@ function legOptions(leg) {
     const units = m.seats ? Math.ceil(people() / m.seats) : people();
     const cost = Math.max(m.rate * km, m.min) * units;
     const hours = km / m.speed + (m.group === "Flight" ? 3.5 : 0);
-    // Flights are not suggested for short legs.
-    const suggested = m.tiers.includes(state.category) && !(m.group === "Flight" && leg.air < 300);
+    // Flights are not suggested for short legs. Local hops get road modes only.
+    let suggested = m.tiers.includes(state.category) && !(m.group === "Flight" && leg.air < 300);
+    if (leg.local) suggested = m.group === "Road" && m.id !== "suv" ? m.tiers.includes(state.category) || m.id === "auto" : false;
+    else if (m.id === "auto") suggested = false;
     return { ...m, km, cost, hours, suggested };
   });
   const low = Math.min(...list.map(m => m.cost)) || 1;
@@ -164,17 +187,20 @@ function chosenMode(leg, i) {
 const duration = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + " h " + (m % 60) + " min"; };
 function legSteps(leg, m) {
   const a = leg.from.name, b = leg.to.name;
-  if (m.group === "Train") return ["Go to a railway station near " + a, "Board a train with " + m.name + " class (check train number and timing on IRCTC)", "Get down at the station nearest to " + b, "Take an auto or cab to your stay"];
+  if (m.group === "Train") return ["Go to a railway station near " + a, "Board a train with " + m.name + " class (see the real trains below)", "Get down at the station nearest to " + b, "Take an auto or cab to your stay"];
   if (m.group === "Bus") return ["Reach the bus stand or boarding point in " + a, "Board the " + m.name.toLowerCase() + " towards " + b, "Get down at " + b + " and take local transport"];
   if (m.group === "Flight") return ["Reach the airport nearest to " + a + " about 2 hours early", "Fly " + m.name.toLowerCase() + " class to the airport nearest to " + b + " (confirm that a flight exists)", "Take a cab or bus from the airport to " + b];
+  if (leg.local) return ["Take " + m.name.toLowerCase() + " from " + a, "Go about " + Math.round(m.km) + " km to " + b];
   return ["Start from " + a, "Drive about " + Math.round(m.km) + " km by " + m.name, "Take a break every 2 to 3 hours", "Reach " + b];
 }
+function mapPoint(p) {
+  return encodeURIComponent(p.visit || p.name.startsWith("Stop ") ? p.lat + "," + p.lng : p.name);
+}
 function legLinks(leg, m) {
-  const point = p => encodeURIComponent(p.name.startsWith("Stop ") ? p.lat + "," + p.lng : p.name);
-  const maps = "https://www.google.com/maps/dir/?api=1&origin=" + point(leg.from) + "&destination=" + point(leg.to) +
+  const maps = "https://www.google.com/maps/dir/?api=1&origin=" + mapPoint(leg.from) + "&destination=" + mapPoint(leg.to) +
     "&travelmode=" + (m.group === "Train" || m.group === "Bus" ? "transit" : "driving");
   const out = [link(maps, "Directions on Google Maps")];
-  if (m.group === "Train") out.push(link("https://www.irctc.co.in/", "Check trains on IRCTC"));
+  if (m.group === "Train") out.push(link("https://www.irctc.co.in/", "Book on IRCTC"));
   if (m.group === "Bus") out.push(link("https://www.redbus.in/", "Check buses on redBus"));
   if (m.group === "Flight") out.push(link("https://www.google.com/travel/flights", "Check flights"));
   return out.join("");
@@ -187,17 +213,20 @@ function renderLegs() {
     const option = o => '<option value="' + o.id + '"' + (o.id === m.id ? " selected" : "") + ">" +
       escapeHtml(o.group + " - " + o.name + " | " + rs(o.cost) + " | " + duration(o.hours)) + "</option>";
     const box = document.createElement("section");
-    box.className = "card leg";
-    box.innerHTML = "<h2>Leg " + (i + 1) + ": " + escapeHtml(leg.from.name) + " to " + escapeHtml(leg.to.name) + "</h2>" +
+    box.className = "card leg" + (leg.local ? " local" : "");
+    box.innerHTML = '<div class="leg-head"><span class="leg-no">' + (i + 1) + "</span><h3>" + escapeHtml(leg.from.name) + " &rarr; " + escapeHtml(leg.to.name) +
+      "</h3>" + (leg.local ? '<span class="badge amber">Sightseeing</span>' : "") + "</div>" +
       "<label>Choose transport<select>" +
       '<optgroup label="Suggested for ' + CATEGORIES[state.category].label + '">' + list.filter(o => o.suggested).map(option).join("") + "</optgroup>" +
       '<optgroup label="All other options">' + list.filter(o => !o.suggested).map(option).join("") + "</optgroup></select></label>" +
       '<div class="stats"><div><b>' + Math.round(m.km) + " km</b><small>" + (m.group === "Flight" ? "air distance" : "road distance") + "</small></div><div><b>" +
       duration(m.hours) + "</b><small>approx. time</small></div><div><b>" + rs(m.cost) + "</b><small>one way, " + people() + " people</small></div></div>" +
       '<ol class="steps">' + legSteps(leg, m).map(s => "<li>" + escapeHtml(s) + "</li>").join("") + "</ol>" +
-      '<div class="links">' + legLinks(leg, m) + "</div>";
+      '<div class="links">' + legLinks(leg, m) + "</div>" +
+      (m.group === "Train" ? '<div class="trains" data-leg="' + i + '"></div>' : "");
     box.querySelector("select").onchange = e => { state.modes[i] = e.target.value; renderAll(); };
     $("legs").appendChild(box);
+    if (m.group === "Train" && typeof renderTrains === "function") renderTrains(box.querySelector(".trains"), leg);
   });
 }
 
@@ -232,7 +261,7 @@ function renderFilters() {
   });
 }
 
-// ---------- Nearby places ----------
+// ---------- Nearby stay and food places ----------
 function resetPlaces() {
   state.placesId++;
   state.places = [];
@@ -241,9 +270,9 @@ function resetPlaces() {
 }
 const placeType = h => h.tags.leisure === "resort" ? "resort" : h.tags.tourism || h.tags.amenity;
 async function loadPlaces() {
-  const end = state.stops[state.stops.length - 1];
+  const end = destination();
   if (!end) throw new Error("Plan a route first.");
-  const key = end.lat.toFixed(3) + "," + end.lng.toFixed(3);
+  const key = pointKey(end);
   resetPlaces();
   const id = state.placesId;
   state.placesFor = key;
@@ -260,21 +289,39 @@ async function loadPlaces() {
     $("foodPlaces").insertAdjacentHTML("afterbegin", '<p class="note">Could not load the list: ' + escapeHtml(err.message) + "</p>");
   }
 }
-function placeRow(h, kind) {
-  const name = h.tags.name;
+// Real photo from the OpenStreetMap tags when there is one, otherwise a sample picture.
+function placePhoto(h, kind) {
+  const t = h.tags;
+  if (t.image && /^https:\/\/(upload\.wikimedia\.org|commons\.wikimedia\.org)\//.test(t.image)) {
+    const file = t.image.match(/File:(.+)$/);
+    return { src: file ? "https://commons.wikimedia.org/wiki/Special:FilePath/" + file[1] + "?width=480" : t.image, real: true };
+  }
+  if (t.wikimedia_commons && /^File:/.test(t.wikimedia_commons)) {
+    return { src: "https://commons.wikimedia.org/wiki/Special:FilePath/" + encodeURIComponent(t.wikimedia_commons.slice(5)) + "?width=480", real: true };
+  }
+  const n = [...t.name].reduce((a, c) => a + c.charCodeAt(0), 0) % 3 + 1;
+  return { src: "img/" + (kind === "stay" ? "hotel_0" : "food_0") + n + ".png", real: false };
+}
+function placeCard(h, kind) {
+  const t = h.tags, name = t.name;
   const on = kind === "stay" ? state.picked.stay === name : state.picked.food.includes(name);
-  const info = [(kind === "stay" ? STAY_TYPES : FOOD_TYPES)[placeType(h)], h.tags.cuisine && h.tags.cuisine.replace(/[_;]/g, " "),
-    h.tags.stars && h.tags.stars + " star"].filter(Boolean).join(" | ");
-  const row = document.createElement("div");
-  row.className = "place";
-  row.innerHTML = "<div>" + link("https://www.google.com/maps/search/" + encodeURIComponent(name + " " + $("to").value), name) +
-    "<small>" + escapeHtml(info) + '</small></div><button class="' + (on ? "on" : "") + '">' + (on ? "Selected" : "Select") + "</button>";
-  row.querySelector("button").onclick = () => {
+  const info = [(kind === "stay" ? STAY_TYPES : FOOD_TYPES)[placeType(h)], t.cuisine && t.cuisine.replace(/[_;]/g, " "),
+    t.stars && t.stars + " star"].filter(Boolean).join(" | ");
+  const photo = placePhoto(h, kind);
+  const card = document.createElement("div");
+  card.className = "pcard" + (on ? " on" : "");
+  card.innerHTML = '<div class="pimg"><img loading="lazy" alt="" src="' + escapeHtml(photo.src) + '">' +
+    (photo.real ? "" : '<span class="tag">Sample photo</span>') + "</div>" +
+    '<div class="pbody"><b>' + escapeHtml(name) + "</b><small>" + escapeHtml(info || "Place") + "</small>" +
+    '<div class="pfoot">' + link("https://www.google.com/maps/search/" + encodeURIComponent(name + " " + $("to").value), kind === "stay" ? "Photos & reviews" : "Menu & photos") +
+    '<button class="' + (on ? "on" : "") + '">' + (on ? "Selected" : "Select") + "</button></div></div>";
+  card.querySelector("img").onerror = e => { e.target.onerror = null; e.target.src = "img/" + (kind === "stay" ? "hotel_01" : "food_01") + ".png"; };
+  card.querySelector("button").onclick = () => {
     if (kind === "stay") state.picked.stay = on ? null : name;
     else state.picked.food = on ? state.picked.food.filter(n => n !== name) : state.picked.food.concat(name);
     renderAll();
   };
-  return row;
+  return card;
 }
 function renderPlaces() {
   ["stay", "food"].forEach(kind => {
@@ -284,10 +331,13 @@ function renderPlaces() {
     const types = kind === "stay" ? STAY_TYPES : FOOD_TYPES;
     const mine = state.places.filter(h => placeType(h) in types);
     const wanted = SUGGEST[kind][state.category];
-    const top = mine.filter(h => wanted.includes(placeType(h))).sort((a, b) => wanted.indexOf(placeType(a)) - wanted.indexOf(placeType(b))).slice(0, 5);
+    const top = mine.filter(h => wanted.includes(placeType(h))).sort((a, b) => wanted.indexOf(placeType(a)) - wanted.indexOf(placeType(b))).slice(0, 6);
     if (top.length) {
-      box.insertAdjacentHTML("beforeend", "<h3>Suggested by place type for " + CATEGORIES[state.category].label + "</h3>");
-      top.forEach(h => box.appendChild(placeRow(h, kind)));
+      box.insertAdjacentHTML("beforeend", "<h3>Suggested for " + CATEGORIES[state.category].label + "</h3>");
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      top.forEach(h => grid.appendChild(placeCard(h, kind)));
+      box.appendChild(grid);
     }
     Object.entries(types).forEach(([type, title]) => {
       const found = mine.filter(h => placeType(h) === type);
@@ -296,10 +346,13 @@ function renderPlaces() {
       d.dataset.type = type;
       d.open = open.includes(type);
       d.innerHTML = "<summary>All " + title.toLowerCase() + " (" + found.length + ")</summary>";
-      found.forEach(h => d.appendChild(placeRow(h, kind)));
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      found.forEach(h => grid.appendChild(placeCard(h, kind)));
+      d.appendChild(grid);
       box.appendChild(d);
     });
-    const end = state.stops[state.stops.length - 1];
+    const end = destination();
     if (!end) return;
     const near = end.name.startsWith("Stop ") ? end.lat + "," + end.lng : end.name;
     const words = kind === "stay" ? ["hotels", "resorts", "homestays", "hostels"] : ["restaurants", "pure veg restaurants", "cafes", "street food"];
@@ -314,24 +367,57 @@ function calculate() {
   const stay = selected("stay", STAYS), food = selected("food", FOODS);
   const p = people(), d = days(), nights = d - 1, rooms = Math.ceil(p / stay.sleeps);
   const times = $("roundTrip").checked ? 2 : 1;
-  const legs = state.legs.map((leg, i) => ({ leg, mode: chosenMode(leg, i) }));
-  const rows = legs.map(x => [x.leg.from.name + " to " + x.leg.to.name + ": " + x.mode.group + " " + x.mode.name + (times > 1 ? " (round trip)" : ""), x.mode.cost * times]);
-  rows.push(["Stay: " + stay.name + " x " + rooms + ", " + nights + " night(s)", priceOf(stay) * rooms * nights],
-    ["Food: " + food.name, priceOf(food) * p * d],
-    ["Local travel", num("local") * d],
-    ["Activities", num("activity") * p * d]);
+  const legs = state.legs.map((leg, i) => ({ leg, mode: chosenMode(leg, i), times: leg.local ? 1 : times }));
+  const rows = legs.map(x => [x.leg.from.name + " to " + x.leg.to.name + ": " + x.mode.group + " " + x.mode.name + (x.times > 1 ? " (round trip)" : ""), x.mode.cost * x.times, "transport"]);
+  rows.push(["Stay: " + stay.name + " x " + rooms + ", " + nights + " night(s)", priceOf(stay) * rooms * nights, "stay"],
+    ["Food: " + food.name, priceOf(food) * p * d, "food"],
+    ["Local travel", num("local") * d, "local"],
+    ["Activities", num("activity") * p * d, "activity"]);
   const sub = rows.reduce((a, r) => a + r[1], 0);
-  rows.push(["Buffer", sub * num("buffer") / 100]);
+  rows.push(["Buffer", sub * num("buffer") / 100, "buffer"]);
   const total = sub * (1 + num("buffer") / 100);
   return { rows, total, perPerson: total / p, legs, stay, food, people: p, days: d };
 }
 function renderBudget() {
   const r = calculate();
   $("summary").innerHTML = '<p class="note">Hotel: ' + escapeHtml(state.picked.stay || "not selected") + "<br>Eating at: " +
-    escapeHtml(state.picked.food.join(", ") || "not selected") + "</p>";
+    escapeHtml(state.picked.food.join(", ") || "not selected") + "<br>Places to visit: " +
+    escapeHtml(state.visits.map(v => v.name).join(", ") || "none added") + "</p>";
   $("cost").innerHTML = r.rows.map(x => "<tr><td>" + escapeHtml(x[0]) + "</td><td>" + rs(x[1]) + "</td></tr>").join("") +
     "<tr><td><b>Total</b></td><td><b>" + rs(r.total) + "</b></td></tr><tr><td>Per person</td><td>" + rs(r.perPerson) + "</td></tr>";
-  $("total").textContent = state.legs.length ? "Estimated total " + rs(r.total) + "  |  " + rs(r.perPerson) + " per person" : "Plan a route to see your total";
+  $("total").innerHTML = state.legs.length ? "Estimated total <b>" + rs(r.total) + "</b><span>" + rs(r.perPerson) + " per person</span>" : "Plan a route to see your total";
+  renderBudgetVisual(r);
+}
+// Donut chart and category bars.
+const BUDGET_PARTS = [
+  ["transport", "Transport", "#1677e5"], ["stay", "Stay", "#ef5350"], ["food", "Food", "#f59e0b"],
+  ["local", "Local travel", "#8b5cf6"], ["activity", "Activities", "#10b981"], ["buffer", "Buffer", "#94a3b8"]
+];
+function renderBudgetVisual(r) {
+  const sums = BUDGET_PARTS.map(([key, label, color]) => ({ key, label, color, value: r.rows.filter(x => x[2] === key).reduce((a, x) => a + x[1], 0) }));
+  const total = sums.reduce((a, s) => a + s.value, 0) || 1;
+  const radius = 70, circ = 2 * Math.PI * radius;
+  let offset = 0;
+  const arcs = sums.filter(s => s.value > 0).map(s => {
+    const len = s.value / total * circ;
+    const arc = '<circle r="' + radius + '" cx="90" cy="90" fill="none" stroke="' + s.color + '" stroke-width="26" stroke-dasharray="' +
+      Math.max(len - 2, 0.1) + " " + (circ - Math.max(len - 2, 0.1)) + '" stroke-dashoffset="' + (-offset) + '" transform="rotate(-90 90 90)"><title>' +
+      escapeHtml(s.label + ": " + rs(s.value)) + "</title></circle>";
+    offset += len;
+    return arc;
+  }).join("");
+  const top = sums.slice().sort((a, b) => b.value - a.value)[0];
+  const bars = sums.map(s => '<div class="bar"><div class="bar-top"><span><i style="background:' + s.color + '"></i>' + s.label +
+    "</span><b>" + rs(s.value) + " <small>" + Math.round(s.value / total * 100) + '%</small></b></div><div class="track"><div style="width:' +
+    (s.value / total * 100).toFixed(1) + "%;background:" + s.color + '"></div></div></div>').join("");
+  $("budgetVisual").innerHTML = '<div class="bv">' +
+    '<div class="est"><div class="est-ic"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/></svg></div>' +
+    "<small>Estimated cost</small><b>" + rs(r.total) + "</b><span>&asymp; " + rs(r.perPerson) + " per person</span>" +
+    "<em>" + r.people + " people &middot; " + r.days + " day(s) &middot; " + CATEGORIES[state.category].label + "</em></div>" +
+    '<div class="bars"><h3 class="h">Breakdown</h3>' + bars + "</div>" +
+    '<div class="donut"><svg viewBox="0 0 180 180"><circle r="' + radius + '" cx="90" cy="90" fill="none" stroke="#e8f0fb" stroke-width="26"/>' + arcs +
+    '<text x="90" y="88" text-anchor="middle" class="d-big">' + Math.round(top.value / total * 100) + '%</text><text x="90" y="108" text-anchor="middle" class="d-small">' +
+    escapeHtml(top.label) + "</text></svg></div></div>";
 }
 function renderAll() {
   renderFilters();
@@ -339,6 +425,7 @@ function renderAll() {
   renderTiles("stay", STAYS, "per night");
   renderTiles("food", FOODS, "per person per day");
   renderPlaces();
+  if (typeof renderVisits === "function") renderVisits();
   renderBudget();
 }
 function setCategory(key) {
@@ -356,6 +443,7 @@ function tripData() {
   return {
     category: state.category, people: r.people, days: r.days, roundTrip: $("roundTrip").checked,
     route: state.stops.map(p => p.name),
+    placesToVisit: state.visits.map(v => v.name.slice(0, 60)),
     legs: r.legs.map(x => ({ from: x.leg.from.name, to: x.leg.to.name, transport: x.mode.group + " " + x.mode.name, km: Math.round(x.mode.km), hours: +x.mode.hours.toFixed(1), estimatedCost: Math.round(x.mode.cost) })),
     stayType: r.stay.name, selectedHotel: state.picked.stay, foodStyle: r.food.name, selectedEateries: state.picked.food.slice(0, 15),
     nearbyStays: names(STAY_TYPES), nearbyEateries: names(FOOD_TYPES),
@@ -370,6 +458,7 @@ function localPlan() {
   return lines.join("\n");
 }
 
+// ---------- Events ----------
 Object.entries(CATEGORIES).forEach(([key, c]) => {
   const b = document.createElement("button");
   b.textContent = c.label;
@@ -377,29 +466,52 @@ Object.entries(CATEGORIES).forEach(([key, c]) => {
   b.onclick = () => setCategory(key);
   $("category").appendChild(b);
 });
-document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
-  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
-  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "tab-" + b.dataset.tab));
-  if (b.dataset.tab === "route") map.invalidateSize();
-});
+function openTab(name) {
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "tab-" + name));
+  if (name === "route") setTimeout(() => map.invalidateSize(), 50);
+  if (name === "places" && typeof autoSights === "function") autoSights();
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
+// Rebuild stops: From, To, then chosen places in the shortest order from the destination.
+function rebuildStops() {
+  const stops = state.base.slice();
+  let here = state.base[state.base.length - 1];
+  const left = state.visits.slice();
+  while (here && left.length) {
+    left.sort((a, b) => map.distance(here, a) - map.distance(here, b));
+    here = left.shift();
+    stops.push({ ...here, visit: true });
+  }
+  state.stops = stops;
+  state.modes = {};
+}
 $("suggest").onclick = e => busy(e.target, async () => {
   const from = $("from").value.trim(), to = $("to").value.trim();
   if (!from || !to) throw new Error("Enter both From and To.");
   const a = await geocode(from);
-  await new Promise(done => setTimeout(done, 1100)); // Nominatim allows 1 request per second
-  state.stops = [a, await geocode(to)];
-  state.modes = {};
-  document.querySelector('#tabs button[data-tab="route"]').click();
+  const b = await geocode(to);
+  b.dest = true;
+  if (!state.base[1] || pointKey(state.base[1]) !== pointKey(b)) { state.visits = []; state.sights = []; state.sightsFor = ""; }
+  state.base = [a, b];
+  rebuildStops();
+  openTab("route");
   await drawRoute();
   loadPlaces().catch(() => {});
+  if (typeof autoSights === "function") autoSights();
 });
 map.on("click", e => {
   if (!$("manual").checked) return;
   state.stops.push({ name: "Stop " + e.latlng.lat.toFixed(3) + ", " + e.latlng.lng.toFixed(3), lat: e.latlng.lat, lng: e.latlng.lng });
   drawRoute();
 });
-$("undo").onclick = () => { state.stops.pop(); state.modes = {}; drawRoute(); };
-$("clear").onclick = () => { state.stops = []; state.modes = {}; drawRoute(); };
+$("undo").onclick = () => {
+  const gone = state.stops.pop();
+  if (gone && gone.visit) state.visits = state.visits.filter(v => v.id !== gone.id);
+  state.modes = {};
+  drawRoute();
+};
+$("clear").onclick = () => { state.stops = []; state.base = []; state.visits = []; state.modes = {}; drawRoute(); };
 document.querySelectorAll(".load").forEach(b => b.onclick = () => busy(b, loadPlaces));
 ["people", "days", "local", "activity", "buffer", "roundTrip"].forEach(id => $(id).onchange = renderAll);
 ["pCost", "pTime", "pComfort"].forEach(id => $(id).onchange = () => { state.modes = {}; renderAll(); });
@@ -413,4 +525,5 @@ $("ai").onclick = e => busy(e.target, async () => {
     $("plan").textContent = "AI service not available (" + err.message + "). Basic plan:\n\n" + localPlan();
   }
 });
-setCategory("budget");
+// Start after all scripts (places.js, journey.js) have loaded.
+document.addEventListener("DOMContentLoaded", () => setCategory("budget"));
