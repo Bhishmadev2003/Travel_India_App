@@ -2,7 +2,7 @@
 // Places to visit (Wikipedia nearby sights, AI suggestions, manual places) and real train lists. Uses helpers from app.js.
 const WIKI = "https://en.wikipedia.org/w/api.php?format=json&origin=*&action=query";
 // Skip Wikipedia pages that are not things to see.
-const NOT_SIGHT = /school|college|university|institute|constituency|ward|village|census|neighbourhood|neighborhood|locality|railway station|hospital|company|bank|district|municipal|suburb|panchayat|tehsil|block|town in|city in|human settlement|road|bridge over|stadium of/i;
+const NOT_SIGHT = /school|college|university|institute|constituency|ward|village|census|neighbourhood|neighborhood|locality|railway station|hospital|company|bank|district|municipal|suburb|panchayat|tehsil|block|town in|city in|human settlement|road|bridge over|stadium of|festival|event|film|organisation|organization|newspaper|election/i;
 
 function sightKey(s) { return s.name.toLowerCase().replace(/[^a-z0-9]/g, ""); }
 function isVisit(s) { return state.visits.some(v => v.id === s.id); }
@@ -45,34 +45,116 @@ function autoSights() {
   });
 }
 
-// Photo and coordinates for a named place, from Wikipedia search.
-async function wikiLookup(query) {
-  const url = WIKI + "&generator=search&gsrlimit=1&gsrsearch=" + encodeURIComponent(query) +
+// Words of a name, without filler words, for matching.
+function nameWords(text) {
+  return String(text || "").toLowerCase().replace(/\(.*?\)/g, " ").split(/[^a-z0-9]+/)
+    .filter(w => w.length > 2 && !["the", "temple", "mandir", "and", "india", "odisha"].includes(w));
+}
+// True when most words of the wanted name are in the Wikipedia title.
+function sameName(wanted, title) {
+  const a = nameWords(wanted), b = nameWords(title).join(" ");
+  if (!a.length) return String(title).toLowerCase().includes(String(wanted).toLowerCase());
+  const hit = a.filter(w => b.includes(w) || b.includes(w.slice(0, -1))).length;
+  return hit / a.length >= 0.6;
+}
+// Photo and coordinates for a named place, from Wikipedia search. Only accepted when the title matches the name.
+async function wikiLookup(name, area) {
+  const url = WIKI + "&generator=search&gsrlimit=5&gsrsearch=" + encodeURIComponent(name + (area ? " " + area : "")) +
     "&prop=pageimages|description|coordinates&piprop=thumbnail&pithumbsize=480";
   const data = await getJson(url).catch(() => null);
-  const page = data && data.query && Object.values(data.query.pages)[0];
+  const pages = data && data.query ? Object.values(data.query.pages).sort((a, b) => a.index - b.index) : [];
+  const page = pages.find(p => sameName(name, p.title));
   if (!page) return null;
   return {
-    img: page.thumbnail ? page.thumbnail.source : "", desc: page.description || "",
+    title: page.title, img: page.thumbnail ? page.thumbnail.source : "", desc: page.description || "",
     lat: page.coordinates ? page.coordinates[0].lat : null, lng: page.coordinates ? page.coordinates[0].lon : null,
     url: "https://en.wikipedia.org/?curid=" + page.pageid
   };
 }
-// Find a place the user typed or the AI named: Wikipedia first, then OpenStreetMap.
+// Find a place on the map: Wikipedia coordinates first (if near the destination), then OpenStreetMap.
 async function resolvePlace(name, near, extra) {
   const end = destination();
-  const wiki = await wikiLookup(name + " " + near);
+  const area = (extra && extra.area) || near;
+  const wiki = await wikiLookup(name, area);
   let point = null;
-  // Accept Wikipedia coordinates only if they are within 150 km of the destination.
   if (wiki && wiki.lat != null && (!end || map.distance(end, { lat: wiki.lat, lng: wiki.lng }) < 150000)) point = { lat: wiki.lat, lng: wiki.lng };
   if (!point) {
-    const g = await geocode(name + ", " + near).catch(() => geocode(name));
+    const g = await geocode(name + ", " + area).catch(() => geocode(name));
     point = { lat: g.lat, lng: g.lng };
   }
   return Object.assign({
     id: "p" + Date.now() + Math.random().toString(36).slice(2, 6), name, lat: point.lat, lng: point.lng,
     img: wiki ? wiki.img : "", desc: (wiki && wiki.desc) || "", url: wiki ? wiki.url : ""
   }, extra || {});
+}
+
+// ---------- Search a typed place: AI options, with OpenStreetMap as backup ----------
+async function placeOptions(text) {
+  const near = $("to").value.trim() || (destination() || {}).name || "";
+  try {
+    const data = await getJson("api/resolve", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: text, destination: near })
+    });
+    if (data.matches && data.matches.length) return data.matches.map(m => ({ name: m.name, area: m.area || near, type: m.type || "", about: m.about || "", source: "AI" }));
+  } catch (e) { /* AI not available: use OpenStreetMap search */ }
+  const gap = Date.now() - lastGeocode;
+  if (gap < 1100) await wait(1100 - gap);
+  lastGeocode = Date.now();
+  const list = await getJson("https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=in&q=" + encodeURIComponent(text + " " + near));
+  return list.map(x => {
+    const parts = x.display_name.split(",").map(t => t.trim());
+    return { name: parts[0], area: parts.slice(1, 3).join(", "), type: (x.type || "").replace(/_/g, " "), about: "", source: "Map",
+      lat: +x.lat, lng: +x.lon };
+  });
+}
+function optionCard(o) {
+  const card = document.createElement("div");
+  card.className = "opt";
+  card.innerHTML = '<div class="opt-img"><span>...</span></div><div class="opt-body"><b>' + escapeHtml(o.name) + "</b><small>" +
+    escapeHtml([o.type, o.area].filter(Boolean).join(" | ")) + "</small>" + (o.about ? "<small>" + escapeHtml(o.about) + "</small>" : "") +
+    '</div><button>Add</button>';
+  // Load a matching photo in the background.
+  wikiLookup(o.name, o.area).then(w => {
+    const box = card.querySelector(".opt-img");
+    box.innerHTML = w && w.img ? '<img alt="" src="' + escapeHtml(w.img) + '">' : '<img alt="" src="img/fort_scenery.png">';
+    o.wiki = w;
+  });
+  card.querySelector("button").onclick = e => busy(e.target, () => pickOption(o));
+  return card;
+}
+async function showOptions() {
+  const text = $("wantPlace").value.trim();
+  if (!text) throw new Error("Type a place name.");
+  if (!destination()) throw new Error("Plan a route first.");
+  const box = $("placeOptions");
+  box.innerHTML = '<p class="note">Searching for "' + escapeHtml(text) + '"...</p>';
+  const list = await placeOptions(text);
+  box.innerHTML = "";
+  if (!list.length) { box.innerHTML = '<p class="note">No place found for "' + escapeHtml(text) + '". Check the spelling or try a nearby landmark.</p>'; return; }
+  box.insertAdjacentHTML("beforeend", '<p class="note"><b>Did you mean:</b> pick the right place</p>');
+  list.forEach(o => box.appendChild(optionCard(o)));
+  const close = document.createElement("button");
+  close.className = "opt-close";
+  close.textContent = "None of these";
+  close.onclick = () => { box.innerHTML = ""; };
+  box.appendChild(close);
+}
+async function pickOption(o) {
+  const near = $("to").value.trim();
+  let place;
+  if (o.lat != null) {
+    place = { id: "p" + Date.now(), name: o.name, lat: o.lat, lng: o.lng, img: "", desc: o.type, url: "", source: "You" };
+  } else {
+    place = await resolvePlace(o.name, near, { source: "You", area: o.area, why: o.about });
+  }
+  if (!place.desc) place.desc = o.type;
+  if (state.visits.some(v => sightKey(v) === sightKey(place))) throw new Error(place.name + " is already in your places.");
+  state.visits.push(place);
+  mergeSights([place]);
+  $("wantPlace").value = "";
+  $("placeOptions").innerHTML = "";
+  renderVisits();
 }
 
 // ---------- AI suggestions ----------
@@ -143,16 +225,7 @@ function renderVisits() {
 
 $("findSights").onclick = e => busy(e.target, loadSights);
 $("aiSights").onclick = e => busy(e.target, aiSights);
-$("addPlace").onclick = e => busy(e.target, async () => {
-  const name = $("wantPlace").value.trim();
-  if (!name) throw new Error("Type a place name.");
-  if (!destination()) throw new Error("Plan a route first.");
-  const place = await resolvePlace(name, $("to").value.trim(), { source: "You" });
-  state.visits.push(place);
-  mergeSights([place]);
-  $("wantPlace").value = "";
-  renderVisits();
-});
+$("addPlace").onclick = e => busy(e.target, showOptions);
 $("wantPlace").onkeydown = e => { if (e.key === "Enter") $("addPlace").click(); };
 $("buildRoute").onclick = e => busy(e.target, async () => {
   if (!state.base.length) throw new Error("Plan a route first.");

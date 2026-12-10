@@ -121,6 +121,15 @@ li button{padding:3px 9px;font-size:11px;border-radius:8px}
 .chip button{border:0;background:#fff;width:22px;height:22px;padding:0;border-radius:50%;line-height:1}
 .add-row{display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:12px}
 .add-row input{margin:0}
+.opts:not(:empty){border:1px solid var(--line);background:var(--soft);border-radius:14px;padding:10px 12px;margin-bottom:12px}
+.opts .note{margin:2px 0 8px}
+.opt{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px;margin-bottom:8px}
+.opt-img{width:64px;height:52px;border-radius:8px;overflow:hidden;background:#dbe9f8;display:grid;place-items:center;color:var(--muted)}
+.opt-img img{width:100%;height:100%;object-fit:cover}
+.opt-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.opt-body b{font-size:14px}.opt-body small{color:var(--muted);font-size:12px}
+.opt button{padding:7px 14px;font-size:13px}
+.opt-close{font-size:12px;padding:6px 12px}
 details summary{cursor:pointer;padding:10px 0;font-weight:600;color:var(--a2)}
 
 /* Budget visual */
